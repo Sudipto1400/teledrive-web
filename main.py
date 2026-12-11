@@ -10,9 +10,12 @@ import base64
 import hashlib
 import json
 import logging
+import mimetypes
 import os
 import re
 import secrets
+import tempfile
+import uuid
 import time
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
@@ -416,6 +419,7 @@ class Action(BaseModel):
     ids: list[int]
     op: str
     value: str = ""
+    revoke: bool = False
 
 
 @app.post("/api/action")
@@ -427,9 +431,16 @@ async def action(body: Action, request: Request):
         raise HTTPException(400, "কোনো ফাইল বাছা হয়নি")
     try:
         if body.op == "delete":
-            await c.delete_messages(ent, ids)
+            await c.delete_messages(ent, ids, revoke=body.revoke)
         elif body.op == "forward":
             await c.forward_messages(await resolve(c, body.value), ids, ent)
+        elif body.op == "caption":
+            msg = await c.get_messages(ent, ids=ids[0])
+            if not msg:
+                raise HTTPException(404, "মেসেজ পাওয়া যায়নি")
+            if td_meta(msg):
+                raise HTTPException(400, "এটি TeleDrive ফাইল, ক্যাপশন বদলালে ফোল্ডার তথ্য হারাবে")
+            await c.edit_message(ent, msg.id, body.value[:1024], parse_mode=None)
         elif body.op in ("rename", "move"):
             key = "n" if body.op == "rename" else "p"
             value = body.value.strip().strip("/")
@@ -449,6 +460,40 @@ async def action(body: Action, request: Request):
     except errors.RPCError as e:
         raise HTTPException(400, f"Telegram অনুমতি দেয়নি: {e}")
     return {"ok": True}
+
+
+MAX_UPLOAD = int(os.environ.get("MAX_UPLOAD_MB", "200")) * 1024 * 1024
+
+
+@app.post("/api/upload")
+async def upload(request: Request, chat: str, name: str, path: str = ""):
+    c = await get_client(request)
+    ent = await resolve(c, chat)
+    name = re.sub(r'[\\/\x00-\x1f]', "_", name).strip(". ")[:150] or "file"
+    with tempfile.TemporaryDirectory() as tmp:
+        target = os.path.join(tmp, name)
+        size, sha = 0, hashlib.sha256()
+        with open(target, "wb") as out:
+            async for chunk in request.stream():
+                size += len(chunk)
+                if size > MAX_UPLOAD:
+                    raise HTTPException(413, f"ফাইল {MAX_UPLOAD // 1048576} MB এর বেশি")
+                sha.update(chunk)
+                out.write(chunk)
+        if not size:
+            raise HTTPException(400, "খালি ফাইল")
+        now = int(time.time() * 1000)
+        mime = mimetypes.guess_type(name)[0] or "application/octet-stream"
+        td = {"id": str(uuid.uuid4()), "n": name, "p": path.strip("/")[:300], "m": mime,
+              "s": size, "h": sha.hexdigest(), "ct": now, "mt": now}
+        text = "td1:" + json.dumps(td, ensure_ascii=False, separators=(",", ":"))
+        try:
+            msg = await c.send_file(ent, target, caption=text, force_document=True, parse_mode=None)
+        except errors.RPCError as e:
+            raise HTTPException(400, f"Telegram আপলোড নেয়নি: {e}")
+    d = describe(msg)
+    d["chat"] = chat
+    return d
 
 
 SAFE_INLINE = ("image/", "video/", "audio/", "application/pdf")

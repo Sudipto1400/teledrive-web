@@ -108,3 +108,14 @@ header{background:transparent}
 #panel label{display:flex;justify-content:space-between;align-items:center;gap:12px;margin:12px 0}
 #selbar{position:fixed;left:8px;right:8px;bottom:12px;z-index:40;display:flex;justify-content:space-around;align-items:center;padding:8px;border-radius:99px;background:var(--card);border:1px solid var(--ac)}
 #selbar button{background:none;border:0;font-size:19px;padding:6px}
+
+/* v6 */
+#menu{display:block}
+#drag{width:8px;flex:none;cursor:col-resize;touch-action:none;background:var(--bd);opacity:.5}
+.collapsed aside,.collapsed #drag{display:none}
+aside,#panel,.item{backdrop-filter:blur(12px)}
+#view{overflow:auto}
+#ptools{display:flex;justify-content:center;gap:10px;padding:8px}
+#ptools button{background:#ffffff26;color:#fff;border:0;border-radius:10px;padding:8px 14px}
+header{gap:6px;padding:8px}
+@media (max-width:800px){#drag{display:none}aside{width:84%!important}.collapsed aside{display:block}}

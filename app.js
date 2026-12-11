@@ -1,5 +1,5 @@
 "use strict";
-const VERSION = "v5";
+const VERSION = "v6";
 window.addEventListener("DOMContentLoaded", () => { const v = document.getElementById("ver"); if (v) v.textContent = "সংস্করণ " + VERSION; });
 const $ = (s, e = document) => e.querySelector(s);
 const $$ = (s, e = document) => [...e.querySelectorAll(s)];
@@ -305,12 +305,12 @@ function menu(title, list) {
 }
 $("#sheet").onclick = e => { if (e.target.id === "sheet") closeSheet(); };
 
-async function act(op, files, value = "") {
+async function act(op, files, value = "", revoke = false) {
   const ids = files.map(f => f.id), chat = S.chat;
   setStatus("কাজ চলছে…");
   try {
     for (let i = 0; i < ids.length; i += 100)
-      await api("/api/action", { method: "POST", body: JSON.stringify({ chat, op, value, ids: ids.slice(i, i + 100) }) });
+      await api("/api/action", { method: "POST", body: JSON.stringify({ chat, op, value, revoke, ids: ids.slice(i, i + 100) }) });
     if (op === "delete") S.items = S.items.filter(f => !ids.includes(f.id));
     if (op === "rename") files[0].name = value;
     if (op === "move") files.forEach(f => (f.path = value.trim().replace(/^\/+|\/+$/g, "")));
@@ -318,7 +318,12 @@ async function act(op, files, value = "") {
   } catch (e) { alert(e.message); render(); }
 }
 function remove(files) {
-  if (confirm(`${files.length}টি ফাইল Telegram থেকে স্থায়ীভাবে মুছবে? ফেরত আনা যাবে না।`)) act("delete", files);
+  const n = files.length, type = S.chats.find(c => String(c.id) === S.chat)?.type;
+  const go = (text, revoke) => { if (confirm(`${n}টি মেসেজ: ${text}\nফেরত আনা যাবে না।`)) act("delete", files, "", revoke); };
+  if (S.chat === "me") menu("ডিলেট", [["🗑️ Saved Messages থেকে মুছো", () => go("Saved Messages থেকে মুছবে", true)]]);
+  else if (type === "channel") menu("ডিলেট", [["🗑️ সবার জন্য মুছো", () => go("চ্যানেল/গ্রুপের সবার জন্য মুছবে", true)]]);
+  else menu("কার জন্য মুছবে?", [["শুধু আমার জন্য", () => go("শুধু তোমার কাছ থেকে মুছবে", false)],
+    ["সবার জন্য (অনুমতি থাকলে)", () => go("সবার জন্য মুছবে", true)]]);
 }
 function move(files) {
   const dirs = [...new Set(S.items.map(f => f.path))].filter(Boolean).sort();
@@ -373,6 +378,7 @@ function options(i) {
     ["✏️ নাম বদলাও", () => { const n = prompt("নতুন নাম", f.name); if (n && n !== f.name) act("rename", [f], n); }],
     ["📁 সরাও", () => move([f])], ["⭐ প্রিয় যোগ/বাদ", () => toggleFav([f])], ["☑️ বাছাই করো", () => toggleSel(f)],
     ["ℹ️ বিস্তারিত", () => alert(`নাম: ${f.name}\nফোল্ডার: ${f.path || "হোম"}\nসাইজ: ${fmtSize(f.size)}\nধরন: ${f.mime}\nতারিখ: ${fmtDate(f.ts)}`)],
+    ["📝 ক্যাপশন লেখো", () => { const t = prompt("নতুন ক্যাপশন (আগেরটা বদলে যাবে)"); if (t !== null) act("caption", [f], t); }],
     ["🗑️ ডিলেট", () => remove([f])]]);
 }
 function intercept(e) {
@@ -411,3 +417,64 @@ $("#custom").onclick = () => {
   $("#reset").onclick = () => { T = { ...DEF }; save("td_theme", T); applyTheme(); closeSheet(); };
 };
 applyTheme();
+
+/* ---------------------------------------------------------- v6: আপলোড, রিসাইজ, প্রিভিউ */
+function send(file, chat, path, label) {
+  return new Promise((ok, fail) => {
+    const x = new XMLHttpRequest();
+    x.open("POST", `/api/upload?${new URLSearchParams({ chat, path, name: file.name })}`);
+    x.upload.onprogress = e => setStatus(`${label} ${Math.round(e.loaded / e.total * 100)}%${e.loaded === e.total ? " · Telegram এ যাচ্ছে…" : ""}`);
+    x.onload = () => { let d = {}; try { d = JSON.parse(x.responseText); } catch (_) {} x.status === 200 ? ok(d) : fail(new Error(d.detail || "আপলোড ব্যর্থ")); };
+    x.onerror = () => fail(new Error("নেটওয়ার্ক সমস্যা"));
+    x.send(file);
+  });
+}
+async function uploadAll(files, chat, path) {
+  const failed = [];
+  for (const [i, file] of files.entries()) {
+    try {
+      const d = await send(file, chat, path, `⬆️ ${i + 1}/${files.length} ${file.name}`);
+      if (S.chat === chat) { S.items.unshift(d); render(); }
+    } catch (e) { failed.push({ file, msg: e.message }); }
+  }
+  setStatus(`✅ ${files.length - failed.length}টি আপলোড হয়েছে`);
+  if (failed.length) menu(`${failed.length}টি ব্যর্থ: ${failed[0].msg}`, [["🔁 আবার চেষ্টা", () => uploadAll(failed.map(f => f.file), chat, path)]]);
+}
+function confirmUpload(files) {
+  const chat = S.chat, path = S.type === "files" ? S.path : "";
+  if (files.length && confirm(`${files.length}টি ফাইল "${S.chatName}" › ${path || "হোম"} এ আপলোড করবে?`)) uploadAll(files, chat, path);
+}
+$("#up").onclick = () => $("#pick").click();
+$("#pick").onchange = e => { confirmUpload([...e.target.files]); e.target.value = ""; };
+$("#main").addEventListener("dragover", e => e.preventDefault());
+$("#main").addEventListener("drop", e => { e.preventDefault(); confirmUpload([...e.dataTransfer.files]); });
+
+function setWidth(w) {
+  w = Math.min(460, Math.max(200, w));
+  $("#side").style.width = w + "px"; save("td_side", w);
+}
+setWidth(load("td_side", 290));
+$("#drag").onpointerdown = e => {
+  const h = e.target; h.setPointerCapture(e.pointerId);
+  h.onpointermove = ev => setWidth(ev.clientX);
+  h.onpointerup = h.onpointercancel = () => (h.onpointermove = null);
+};
+$("#menu").onclick = () => innerWidth > 800 ? $("#app").classList.toggle("collapsed") : $("#side").classList.toggle("open");
+const themeClick = $("#custom").onclick;
+$("#custom").onclick = () => {
+  themeClick();
+  $("#panel").insertAdjacentHTML("beforeend", [[220, "কমপ্যাক্ট"], [290, "ব্যালান্সড"], [400, "বড়"]]
+    .map(([w, n]) => `<button class="chip" data-w="${w}">সাইডবার: ${n}</button>`).join(" "));
+  $$("#panel [data-w]").forEach(b => (b.onclick = () => setWidth(Number(b.dataset.w))));
+};
+
+const baseOpen = openAt;
+openAt = i => {
+  baseOpen(i);
+  const img = $("#view img"), vid = $("#view video");
+  let z = 1, r = 0;
+  const draw = () => (img.style.transform = `scale(${z}) rotate(${r}deg)`);
+  const tools = img ? [["➕", () => { z = Math.min(4, z + .5); draw(); }], ["➖", () => { z = Math.max(.5, z - .5); draw(); }], ["⟳", () => { r += 90; draw(); }]]
+    : vid ? [0.5, 1, 1.5, 2].map(s => [s + "x", () => (vid.playbackRate = s)]) : [];
+  $("#ptools").replaceChildren(...tools.map(([t, fn]) => Object.assign(document.createElement("button"), { textContent: t, onclick: fn })));
+};
