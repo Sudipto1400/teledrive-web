@@ -1,5 +1,5 @@
 "use strict";
-const VERSION = "v7";
+const VERSION = "v8";
 window.addEventListener("DOMContentLoaded", () => { const v = document.getElementById("ver"); if (v) v.textContent = "সংস্করণ " + VERSION; });
 const $ = (s, e = document) => e.querySelector(s);
 const $$ = (s, e = document) => [...e.querySelectorAll(s)];
@@ -547,3 +547,32 @@ openAt = i => {
       $("#view").replaceChildren(pre);
     });
 };
+
+/* ---------------------------------------------------------- v8: অ্যানিমেশন */
+let lastView = "", enterTimer;
+const baseRender = render;
+render = () => {
+  baseRender();
+  const view = [S.chat, S.type, S.path].join("|"), grid = $("#grid");
+  [...grid.children].slice(0, 20).forEach((el, n) => el.style.setProperty("--n", n));
+  if (view !== lastView && grid.children.length) {
+    lastView = view; grid.classList.add("enter");
+    clearTimeout(enterTimer); enterTimer = setTimeout(() => grid.classList.remove("enter"), 1200);
+  }
+};
+const baseStatus = setStatus;
+setStatus = t => { baseStatus(t); $("#status").classList.toggle("busy", t.includes("…")); };
+document.addEventListener("pointerdown", e => {
+  const b = e.target.closest("button:not(.more)");
+  if (!b) return;
+  const r = b.getBoundingClientRect(), s = document.createElement("span");
+  s.className = "ripple"; s.style.left = e.clientX - r.left + "px"; s.style.top = e.clientY - r.top + "px";
+  b.append(s); setTimeout(() => s.remove(), 600);
+});
+$("#grid").addEventListener("pointermove", e => {
+  const c = e.target.closest(".item");
+  if (!c || e.pointerType !== "mouse") return;
+  const r = c.getBoundingClientRect();
+  c.style.setProperty("--ry", ((e.clientX - r.left) / r.width - .5) * 10 + "deg");
+  c.style.setProperty("--rx", (.5 - (e.clientY - r.top) / r.height) * 10 + "deg");
+});
