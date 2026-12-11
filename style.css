@@ -84,3 +84,27 @@ select{padding:6px 10px}
 
 #crumbs{margin:0 0 10px;display:flex;flex-wrap:wrap;gap:6px;align-items:center}
 #crumbs[hidden]{display:none}
+
+/* v5 premium theme */
+:root,:root[data-theme="dark"]{--bg:#0e0f14;--card:#181a22;--side:#13141b;--tx:#f1f2f7;--mut:#9599a8;--bd:#272a36;color-scheme:dark}
+:root[data-theme="amoled"]{--bg:#000;--card:#0d0d0f;--side:#050506;--tx:#f4f4f4;--mut:#8b8b90;--bd:#202024}
+:root[data-theme="light"]{--bg:#f4f5fa;--card:#fff;--side:#fff;--tx:#171923;--mut:#6b7080;--bd:#e3e5ee;color-scheme:light}
+:root[data-theme="ocean"]{--bg:#07161f;--card:#0e2431;--side:#0a1c27;--tx:#e8f6fb;--mut:#86a9b8;--bd:#1b3a4a}
+body{background:radial-gradient(900px 500px at 90% -10%,color-mix(in srgb,var(--ac) 18%,transparent),transparent),var(--bg)}
+header{background:transparent}
+.item{position:relative;border-radius:var(--r,18px);box-shadow:0 6px 18px #0002;transition:transform .15s,border-color .15s;-webkit-touch-callout:none;user-select:none}
+.item:active{transform:scale(.96)}
+.item.sel{outline:3px solid var(--ac)}
+.th{background:color-mix(in srgb,var(--ac) 12%,var(--card))}
+.grid{grid-template-columns:repeat(auto-fill,minmax(var(--size,140px),1fr))}
+.chip,.icon,input,select{border-radius:var(--r,18px)}
+.more{position:absolute;top:6px;right:6px;width:32px;height:32px;border:0;border-radius:50%;background:#0008;color:#fff;z-index:2}
+.list .more{top:10px}.list .meta{padding-right:44px}
+.star{position:absolute;top:6px;left:6px;z-index:2}
+#sheet{position:fixed;inset:0;z-index:60;background:#0009;display:flex;align-items:flex-end;justify-content:center}
+#panel{width:100%;max-width:460px;max-height:80vh;overflow:auto;background:var(--card);border-radius:24px 24px 0 0;padding:16px}
+#panel h3{margin:0 0 10px;overflow-wrap:anywhere}
+.row{display:block;width:100%;text-align:left;background:none;border:0;border-bottom:1px solid var(--bd);padding:13px 6px}
+#panel label{display:flex;justify-content:space-between;align-items:center;gap:12px;margin:12px 0}
+#selbar{position:fixed;left:8px;right:8px;bottom:12px;z-index:40;display:flex;justify-content:space-around;align-items:center;padding:8px;border-radius:99px;background:var(--card);border:1px solid var(--ac)}
+#selbar button{background:none;border:0;font-size:19px;padding:6px}

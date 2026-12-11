@@ -1,5 +1,5 @@
 "use strict";
-const VERSION = "v4";
+const VERSION = "v5";
 window.addEventListener("DOMContentLoaded", () => { const v = document.getElementById("ver"); if (v) v.textContent = "সংস্করণ " + VERSION; });
 const $ = (s, e = document) => e.querySelector(s);
 const $$ = (s, e = document) => [...e.querySelectorAll(s)];
@@ -174,7 +174,7 @@ function visible() {
         folders.set(n, (folders.get(n) || 0) + 1);
       }
     } else if (S.type === "files" ||
-               (S.type === "other" ? f.kind !== "image" && f.kind !== "video" : f.kind === S.type)) {
+               (S.type === "fav" ? isFav(f) : S.type === "other" ? f.kind !== "image" && f.kind !== "video" : f.kind === S.type)) {
       files.push(f);
     }
   }
@@ -283,3 +283,131 @@ async function boot() {
   }
 }
 boot();
+
+/* ---------------------------------------------------------- v5: অ্যাকশন ও থিম */
+function load(k, d) { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch (_) { return d; } }
+function save(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (_) {} }
+var favs = new Set(load("td_fav", []));
+var sel = new Set();
+const fkey = f => S.chat + ":" + f.id;
+function isFav(f) { return favs.has(fkey(f)); }
+const fileUrl = f => `/api/file/${encodeURIComponent(f.chat)}/${f.id}`;
+
+const baseCard = card;
+card = (f, i) => baseCard(f, i).replace('class="item"', `class="item${sel.has(f.id) ? " sel" : ""}"`)
+  .replace('<div class="th">', `<button class="more" aria-label="অপশন">⋮</button>${isFav(f) ? '<span class="star">⭐</span>' : ""}<div class="th">`);
+
+function sheet(html) { $("#panel").innerHTML = html; $("#sheet").hidden = false; }
+const closeSheet = () => ($("#sheet").hidden = true);
+function menu(title, list) {
+  sheet(`<h3>${esc(title)}</h3>` + list.map((x, i) => `<button class="row" data-x="${i}">${esc(x[0])}</button>`).join(""));
+  $$("#panel .row").forEach(b => (b.onclick = () => { closeSheet(); list[b.dataset.x][1](); }));
+}
+$("#sheet").onclick = e => { if (e.target.id === "sheet") closeSheet(); };
+
+async function act(op, files, value = "") {
+  const ids = files.map(f => f.id), chat = S.chat;
+  setStatus("কাজ চলছে…");
+  try {
+    for (let i = 0; i < ids.length; i += 100)
+      await api("/api/action", { method: "POST", body: JSON.stringify({ chat, op, value, ids: ids.slice(i, i + 100) }) });
+    if (op === "delete") S.items = S.items.filter(f => !ids.includes(f.id));
+    if (op === "rename") files[0].name = value;
+    if (op === "move") files.forEach(f => (f.path = value.trim().replace(/^\/+|\/+$/g, "")));
+    sel.clear(); selbar(); render(); setStatus("✅ হয়ে গেছে");
+  } catch (e) { alert(e.message); render(); }
+}
+function remove(files) {
+  if (confirm(`${files.length}টি ফাইল Telegram থেকে স্থায়ীভাবে মুছবে? ফেরত আনা যাবে না।`)) act("delete", files);
+}
+function move(files) {
+  const dirs = [...new Set(S.items.map(f => f.path))].filter(Boolean).sort();
+  menu("কোন ফোল্ডারে?", [
+    ["➕ নতুন ফোল্ডার", () => { const p = prompt("ফোল্ডারের পথ (যেমন Pictures/College)"); if (p) act("move", files, p); }],
+    ["🏠 হোম", () => act("move", files, "")],
+    ...dirs.map(d => ["📁 " + d, () => act("move", files, d)])]);
+}
+function forward(files) {
+  menu("কোথায় পাঠাবে?", [["⭐ Saved Messages", () => act("forward", files, "me")],
+    ...S.chats.map(c => [c.name, () => { if (confirm(c.name + " এ পাঠাবে?")) act("forward", files, String(c.id)); }])]);
+}
+function download(files) {
+  files.forEach((f, i) => setTimeout(() => {
+    const a = document.createElement("a"); a.href = fileUrl(f) + "?dl=1"; a.download = f.name;
+    document.body.append(a); a.click(); a.remove();
+  }, i * 800));
+}
+async function share(f) {
+  if (!navigator.share || f.size > 50 * 1048576) return alert("সরাসরি শেয়ার করা যাচ্ছে না (সর্বোচ্চ 50 MB)। ডাউনলোড বা ফরওয়ার্ড করো।");
+  sheet("<h3>ফাইল প্রস্তুত হচ্ছে…</h3>");
+  try {
+    const blob = await (await fetch(fileUrl(f))).blob();
+    const data = { files: [new File([blob], f.name, { type: f.mime })] };
+    if (!navigator.canShare(data)) throw new Error();
+    menu(f.name, [["📤 এখন শেয়ার করো", () => navigator.share(data).catch(() => {})]]);
+  } catch (_) { closeSheet(); alert("এই ফাইল শেয়ার করা যাচ্ছে না"); }
+}
+function toggleFav(files) {
+  const all = files.every(isFav);
+  files.forEach(f => favs[all ? "delete" : "add"](fkey(f)));
+  save("td_fav", [...favs]); render();
+}
+function toggleSel(f) { sel.has(f.id) ? sel.delete(f.id) : sel.add(f.id); selbar(); render(); }
+function selbar() {
+  $("#selbar").hidden = !sel.size;
+  $("#selbar").innerHTML = `<b>${sel.size}</b>` + [["all", "☑️"], ["dl", "⬇️"], ["mv", "📁"], ["fw", "↪️"], ["fv", "⭐"], ["rm", "🗑️"], ["x", "✕"]]
+    .map(([k, v]) => `<button data-k="${k}">${v}</button>`).join("");
+}
+$("#selbar").onclick = e => {
+  const k = e.target.dataset.k, files = S.items.filter(f => sel.has(f.id));
+  if (!k) return;
+  if (k === "all") { S.list.forEach(f => sel.add(f.id)); selbar(); render(); }
+  if (k === "x") { sel.clear(); selbar(); render(); }
+  ({ dl: download, mv: move, fw: forward, fv: toggleFav, rm: remove })[k]?.(files);
+};
+function options(i) {
+  const f = S.list[i];
+  menu(f.name, [
+    ["👁️ খোলো", () => openAt(i)], ["⬇️ ডাউনলোড", () => download([f])], ["📤 শেয়ার", () => share(f)],
+    ["↪️ ফরওয়ার্ড", () => forward([f])],
+    ["✏️ নাম বদলাও", () => { const n = prompt("নতুন নাম", f.name); if (n && n !== f.name) act("rename", [f], n); }],
+    ["📁 সরাও", () => move([f])], ["⭐ প্রিয় যোগ/বাদ", () => toggleFav([f])], ["☑️ বাছাই করো", () => toggleSel(f)],
+    ["ℹ️ বিস্তারিত", () => alert(`নাম: ${f.name}\nফোল্ডার: ${f.path || "হোম"}\nসাইজ: ${fmtSize(f.size)}\nধরন: ${f.mime}\nতারিখ: ${fmtDate(f.ts)}`)],
+    ["🗑️ ডিলেট", () => remove([f])]]);
+}
+function intercept(e) {
+  const c = e.target.closest("#grid .item[data-i]");
+  if (!c || !(e.type === "contextmenu" || sel.size || e.target.closest(".more"))) return;
+  e.preventDefault(); e.stopPropagation();
+  const i = Number(c.dataset.i);
+  sel.size ? toggleSel(S.list[i]) : options(i);
+}
+$("#main").addEventListener("click", intercept, true);
+$("#main").addEventListener("contextmenu", intercept, true);
+$("#chats").addEventListener("click", () => { sel.clear(); selbar(); });
+
+const DEF = { theme: "dark", ac: "#7c5cff", size: 140, radius: 18, name: "TeleDrive" };
+let T = { ...DEF, ...load("td_theme", {}) };
+function applyTheme() {
+  const r = document.documentElement;
+  r.dataset.theme = T.theme;
+  r.style.setProperty("--ac", T.ac);
+  r.style.setProperty("--size", T.size + "px");
+  r.style.setProperty("--r", T.radius + "px");
+  $(".logo").textContent = "📂 " + T.name;
+}
+$("#custom").onclick = () => {
+  sheet(`<h3>🎨 নিজের মতো সাজাও</h3>
+    <label>থিম<select data-k="theme"><option value="dark">ডার্ক</option><option value="amoled">AMOLED কালো</option><option value="light">লাইট</option><option value="ocean">ওশান</option></select></label>
+    <label>রং<input type="color" data-k="ac"></label>
+    <label>কার্ডের সাইজ<input type="range" min="95" max="230" data-k="size"></label>
+    <label>কোণার গোলভাব<input type="range" min="0" max="28" data-k="radius"></label>
+    <label>অ্যাপের নাম<input data-k="name" maxlength="20"></label>
+    <button class="row" id="reset">↺ আগের মতো করো</button>`);
+  $$("#panel [data-k]").forEach(el => {
+    el.value = T[el.dataset.k];
+    el.oninput = () => { T[el.dataset.k] = el.value; save("td_theme", T); applyTheme(); };
+  });
+  $("#reset").onclick = () => { T = { ...DEF }; save("td_theme", T); applyTheme(); closeSheet(); };
+};
+applyTheme();

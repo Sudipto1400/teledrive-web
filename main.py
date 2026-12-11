@@ -411,6 +411,46 @@ async def thumb(request: Request, chat: str, mid: int):
     return Response(content=data, media_type="image/jpeg", headers={"Cache-Control": "private, max-age=86400"})
 
 
+class Action(BaseModel):
+    chat: str
+    ids: list[int]
+    op: str
+    value: str = ""
+
+
+@app.post("/api/action")
+async def action(body: Action, request: Request):
+    c = await get_client(request)
+    ent = await resolve(c, body.chat)
+    ids = body.ids[:100]
+    if not ids:
+        raise HTTPException(400, "কোনো ফাইল বাছা হয়নি")
+    try:
+        if body.op == "delete":
+            await c.delete_messages(ent, ids)
+        elif body.op == "forward":
+            await c.forward_messages(await resolve(c, body.value), ids, ent)
+        elif body.op in ("rename", "move"):
+            key = "n" if body.op == "rename" else "p"
+            value = body.value.strip().strip("/")
+            if key == "n" and not value:
+                raise HTTPException(400, "নাম খালি রাখা যাবে না")
+            for m in await c.get_messages(ent, ids=ids):
+                if not m or not m.file:
+                    continue
+                td = td_meta(m)
+                if m.message and not td:
+                    raise HTTPException(400, "এই ফাইলে অন্য ক্যাপশন আছে, তাই বদলানো হয়নি")
+                td[key] = value
+                text = "td1:" + json.dumps(td, ensure_ascii=False, separators=(",", ":"))
+                await c.edit_message(ent, m.id, text, parse_mode=None)
+        else:
+            raise HTTPException(400, "অজানা কাজ")
+    except errors.RPCError as e:
+        raise HTTPException(400, f"Telegram অনুমতি দেয়নি: {e}")
+    return {"ok": True}
+
+
 SAFE_INLINE = ("image/", "video/", "audio/", "application/pdf")
 
 
