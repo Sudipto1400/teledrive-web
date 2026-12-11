@@ -1,0 +1,13 @@
+# Render.com Blueprint: GitHub repo connect করলেই নিজে থেকে deploy হবে
+services:
+  - type: web
+    name: teledrive-web
+    runtime: docker
+    plan: free
+    healthCheckPath: /api/health
+    autoDeploy: true
+    envVars:
+      - key: SECRET_KEY
+        generateValue: true
+      - key: ALLOWED_API_IDS
+        sync: false   # deploy এর সময় তোমার api_id এখানে দিতে বলবে

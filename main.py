@@ -1,0 +1,459 @@
+"""
+TeleDrive Web - backend (FastAPI + Telethon)
+
+* ব্রাউজার থেকে api_id + api_hash + phone দিয়ে Telegram এ লগইন
+* লগইনের পর Telegram session কুকিতে এনক্রিপ্ট করে রাখা হয় (server এ ডিস্কে কিছু সেভ হয় না)
+* সব চ্যাটের ফাইল list / search / preview / download
+"""
+import asyncio
+import base64
+import hashlib
+import json
+import logging
+import os
+import secrets
+import time
+from contextlib import asynccontextmanager
+from datetime import datetime, timezone
+from pathlib import Path
+from urllib.parse import quote
+
+from cryptography.fernet import Fernet, InvalidToken
+from fastapi import FastAPI, HTTPException, Query, Request
+from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
+from pydantic import BaseModel
+from telethon import TelegramClient, errors
+from telethon.sessions import StringSession
+from telethon.tl.types import (
+    InputMessagesFilterDocument,
+    InputMessagesFilterMusic,
+    InputMessagesFilterPhotos,
+    InputMessagesFilterVideo,
+)
+
+logging.basicConfig(level=logging.INFO)
+log = logging.getLogger("teledrive")
+
+# ---------------------------------------------------------------- config
+SECRET = os.environ.get("SECRET_KEY")
+if not SECRET:
+    SECRET = secrets.token_urlsafe(32)
+    log.warning("SECRET_KEY set kora nei: restart dile sobai logout hoye jabe. .env e SECRET_KEY dao.")
+FERNET = Fernet(base64.urlsafe_b64encode(hashlib.sha256(SECRET.encode()).digest()))
+
+ALLOWED = {
+    int(x) for x in os.environ.get("ALLOWED_API_IDS", "").replace(" ", "").split(",") if x
+}
+
+COOKIE = "tdw"
+PCOOKIE = "tdw_pending"
+PAGE = 48
+REQ = 512 * 1024
+IDLE = 6 * 3600
+
+FILTERS = {
+    "image": InputMessagesFilterPhotos,
+    "video": InputMessagesFilterVideo,
+    "audio": InputMessagesFilterMusic,
+    "doc": InputMessagesFilterDocument,
+}
+
+PENDING = {}  # pending login id -> {...}
+CLIENTS = {}  # sha256(cookie) -> {client, used, warm}
+LOCK = asyncio.Lock()
+
+
+def thash(token: str) -> str:
+    return hashlib.sha256(token.encode()).hexdigest()
+
+
+def is_https(request: Request) -> bool:
+    return request.url.scheme == "https" or request.headers.get("x-forwarded-proto") == "https"
+
+
+# ---------------------------------------------------------------- lifecycle
+async def reaper():
+    while True:
+        await asyncio.sleep(600)
+        now = time.time()
+        for k, e in list(CLIENTS.items()):
+            if now - e["used"] > IDLE:
+                CLIENTS.pop(k, None)
+                try:
+                    await e["client"].disconnect()
+                except Exception:
+                    pass
+        for k, p in list(PENDING.items()):
+            if now - p["created"] > 600:
+                PENDING.pop(k, None)
+                try:
+                    await p["client"].disconnect()
+                except Exception:
+                    pass
+
+
+@asynccontextmanager
+async def lifespan(_):
+    task = asyncio.create_task(reaper())
+    yield
+    task.cancel()
+    for e in list(CLIENTS.values()):
+        try:
+            await e["client"].disconnect()
+        except Exception:
+            pass
+
+
+app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None)
+
+
+# ---------------------------------------------------------------- auth helpers
+async def get_client(request: Request) -> TelegramClient:
+    token = request.cookies.get(COOKIE)
+    if not token:
+        raise HTTPException(401, "লগইন করো")
+    key = thash(token)
+    async with LOCK:
+        entry = CLIENTS.get(key)
+        if entry is None:
+            try:
+                data = json.loads(FERNET.decrypt(token.encode()))
+            except (InvalidToken, ValueError):
+                raise HTTPException(401, "সেশন বাতিল, আবার লগইন করো")
+            client = TelegramClient(StringSession(data["s"]), data["i"], data["h"])
+            await client.connect()
+            if not await client.is_user_authorized():
+                await client.disconnect()
+                raise HTTPException(401, "সেশন শেষ, আবার লগইন করো")
+            entry = {"client": client, "used": time.time(), "warm": False}
+            CLIENTS[key] = entry
+        if not entry["warm"]:
+            # নতুন client এর entity cache ভরতে (না হলে chat id দিয়ে খোঁজা যায় না)
+            await entry["client"].get_dialogs(limit=500)
+            entry["warm"] = True
+        entry["used"] = time.time()
+        return entry["client"]
+
+
+async def resolve(client: TelegramClient, chat: str):
+    if chat == "me":
+        return "me"
+    try:
+        return await client.get_input_entity(int(chat))
+    except (ValueError, TypeError):
+        raise HTTPException(404, "চ্যাট পাওয়া যায়নি")
+
+
+# ---------------------------------------------------------------- login
+class SendCode(BaseModel):
+    api_id: int
+    api_hash: str
+    phone: str
+
+
+class Verify(BaseModel):
+    code: str = ""
+    password: str = ""
+
+
+@app.post("/api/login/send")
+async def login_send(body: SendCode, request: Request):
+    if ALLOWED and body.api_id not in ALLOWED:
+        raise HTTPException(403, "এই api_id এই সার্ভারে অনুমোদিত নয়")
+    api_hash = body.api_hash.strip()
+    phone = body.phone.strip()
+    client = TelegramClient(StringSession(), body.api_id, api_hash, device_model="TeleDrive Web")
+    await client.connect()
+    err, sent = None, None
+    try:
+        sent = await client.send_code_request(phone)
+    except errors.ApiIdInvalidError:
+        err = "api_id / api_hash ভুল"
+    except errors.PhoneNumberInvalidError:
+        err = "ফোন নম্বর ভুল (+8801... ফরম্যাটে দাও)"
+    except errors.FloodWaitError as e:
+        err = f"অনেকবার চেষ্টা হয়েছে, {e.seconds} সেকেন্ড পরে আবার চেষ্টা করো"
+    except Exception as e:
+        log.exception("send_code failed")
+        err = str(e) or "কোড পাঠানো যায়নি"
+    if err:
+        await client.disconnect()
+        raise HTTPException(400, err)
+
+    pid = secrets.token_urlsafe(24)
+    PENDING[pid] = {
+        "client": client,
+        "api_id": body.api_id,
+        "api_hash": api_hash,
+        "phone": phone,
+        "hash": sent.phone_code_hash,
+        "created": time.time(),
+        "need_pw": False,
+    }
+    resp = JSONResponse({"ok": True})
+    resp.set_cookie(PCOOKIE, pid, httponly=True, samesite="strict", secure=is_https(request), max_age=600)
+    return resp
+
+
+@app.post("/api/login/verify")
+async def login_verify(body: Verify, request: Request):
+    pid = request.cookies.get(PCOOKIE) or ""
+    p = PENDING.get(pid)
+    if not p:
+        raise HTTPException(400, "লগইন সেশন শেষ হয়ে গেছে, আবার শুরু করো")
+    client = p["client"]
+    err = None
+    try:
+        if p["need_pw"]:
+            if not body.password:
+                raise ValueError("2FA পাসওয়ার্ড দাও")
+            await client.sign_in(password=body.password)
+        else:
+            await client.sign_in(p["phone"], body.code.strip(), phone_code_hash=p["hash"])
+    except errors.SessionPasswordNeededError:
+        p["need_pw"] = True
+        return {"need_password": True}
+    except (errors.PhoneCodeInvalidError, errors.PhoneCodeEmptyError):
+        err = "কোড ভুল হয়েছে"
+    except errors.PhoneCodeExpiredError:
+        err = "কোডের মেয়াদ শেষ, আবার শুরু করো"
+    except errors.PasswordHashInvalidError:
+        err = "2FA পাসওয়ার্ড ভুল"
+    except errors.FloodWaitError as e:
+        err = f"অনেকবার চেষ্টা হয়েছে, {e.seconds} সেকেন্ড পরে চেষ্টা করো"
+    except ValueError as e:
+        err = str(e)
+    except Exception as e:
+        log.exception("sign_in failed")
+        err = str(e) or "লগইন ব্যর্থ"
+    if err:
+        raise HTTPException(400, err)
+
+    payload = {"i": p["api_id"], "h": p["api_hash"], "s": client.session.save()}
+    token = FERNET.encrypt(json.dumps(payload).encode()).decode()
+    CLIENTS[thash(token)] = {"client": client, "used": time.time(), "warm": False}
+    PENDING.pop(pid, None)
+
+    resp = JSONResponse({"ok": True})
+    resp.set_cookie(COOKIE, token, httponly=True, samesite="strict", secure=is_https(request), max_age=30 * 86400)
+    resp.delete_cookie(PCOOKIE)
+    return resp
+
+
+@app.post("/api/logout")
+async def logout(request: Request):
+    token = request.cookies.get(COOKIE)
+    try:
+        client = await get_client(request)
+        CLIENTS.pop(thash(token), None)
+        await client.log_out()  # Telegram এর Active Sessions থেকেও এই session মুছে যায়
+    except Exception:
+        pass
+    resp = JSONResponse({"ok": True})
+    resp.delete_cookie(COOKIE)
+    return resp
+
+
+# ---------------------------------------------------------------- data
+@app.get("/api/me")
+async def me(request: Request):
+    c = await get_client(request)
+    u = await c.get_me()
+    name = " ".join(x for x in [u.first_name, u.last_name] if x) or u.username or "User"
+    return {"name": name, "username": u.username, "id": u.id}
+
+
+@app.get("/api/chats")
+async def chats(request: Request):
+    c = await get_client(request)
+    my = await c.get_me()
+    out = []
+    async for d in c.iter_dialogs(limit=500):
+        if d.id == my.id:
+            continue
+        if d.is_group:
+            t = "group"
+        elif d.is_channel:
+            t = "channel"
+        else:
+            t = "user"
+        out.append({"id": d.id, "name": d.name or "(নামহীন)", "type": t})
+    return out
+
+
+def kind_of(mime: str, name: str) -> str:
+    mime = mime or ""
+    if mime.startswith("image/"):
+        return "image"
+    if mime.startswith("video/"):
+        return "video"
+    if mime.startswith("audio/"):
+        return "audio"
+    if mime == "application/pdf" or name.lower().endswith(".pdf"):
+        return "pdf"
+    return "file"
+
+
+def describe(m):
+    f = m.file
+    name = f.name or f"{m.id}{f.ext or ''}"
+    mime = f.mime_type or ("image/jpeg" if m.photo else "")
+    return {
+        "id": m.id,
+        "name": name,
+        "size": f.size or 0,
+        "mime": mime,
+        "kind": kind_of(mime, name),
+        "ts": int(m.date.timestamp()),
+    }
+
+
+@app.get("/api/files")
+async def files(
+    request: Request,
+    chat: str = "me",
+    ftype: str = Query("all", alias="type"),
+    q: str = "",
+    next: int = 0,
+):
+    c = await get_client(request)
+    flt = FILTERS.get(ftype)
+    kw = {}
+    if chat == "all":
+        ent = None  # global search
+        if not flt and not q:
+            flt = InputMessagesFilterDocument
+        if next:
+            kw["offset_date"] = datetime.fromtimestamp(next, tz=timezone.utc)
+    else:
+        ent = await resolve(c, chat)
+        if next:
+            kw["offset_id"] = next
+
+    items, last, done = [], next, True
+    async for m in c.iter_messages(ent, search=q or None, filter=flt, **kw):
+        last = int(m.date.timestamp()) if chat == "all" else m.id
+        if not (m.photo or m.document):
+            continue
+        d = describe(m)
+        if chat == "all":
+            d["chat"] = str(m.chat_id)
+            ch = getattr(m, "chat", None)
+            d["chat_name"] = getattr(ch, "title", None) or getattr(ch, "first_name", None) or ""
+        else:
+            d["chat"] = chat
+        items.append(d)
+        if len(items) >= PAGE:
+            done = False
+            break
+    return {"items": items, "next": last, "done": done}
+
+
+async def load_msg(request: Request, chat: str, mid: int):
+    c = await get_client(request)
+    ent = await resolve(c, chat)
+    m = await c.get_messages(ent, ids=mid)
+    if not m or not (m.photo or m.document):
+        raise HTTPException(404, "ফাইল পাওয়া যায়নি")
+    return c, m
+
+
+@app.get("/api/thumb/{chat}/{mid}")
+async def thumb(request: Request, chat: str, mid: int):
+    c, m = await load_msg(request, chat, mid)
+    try:
+        data = await c.download_media(m, bytes, thumb=-1)
+    except Exception:
+        data = None
+    if not data:
+        raise HTTPException(404, "thumbnail নেই")
+    from fastapi import Response
+
+    return Response(content=data, media_type="image/jpeg", headers={"Cache-Control": "private, max-age=86400"})
+
+
+SAFE_INLINE = ("image/", "video/", "audio/", "application/pdf")
+
+
+@app.get("/api/file/{chat}/{mid}")
+async def file(request: Request, chat: str, mid: int, dl: int = 0):
+    c, m = await load_msg(request, chat, mid)
+    d = describe(m)
+    mime = d["mime"] or "application/octet-stream"
+    size = d["size"]
+    is_photo = bool(m.photo)
+
+    start, end = 0, max(size - 1, 0)
+    rng = request.headers.get("range")
+    status = 200
+    if rng and not is_photo and size:
+        try:
+            a, _, b = rng.replace("bytes=", "").partition("-")
+            if a:
+                start = int(a)
+                if b:
+                    end = min(int(b), size - 1)
+            elif b:
+                start = max(size - int(b), 0)
+            if start > end:
+                raise ValueError
+            status = 206
+        except ValueError:
+            raise HTTPException(416, "Range ভুল")
+
+    inline = (not dl) and mime.startswith(SAFE_INLINE) and mime != "image/svg+xml"
+    headers = {
+        "Accept-Ranges": "none" if is_photo else "bytes",
+        "Content-Disposition": f"{'inline' if inline else 'attachment'}; filename*=UTF-8''{quote(d['name'])}",
+        "X-Content-Type-Options": "nosniff",
+        "Content-Security-Policy": "sandbox",
+        "Cache-Control": "private, max-age=3600",
+    }
+    if not is_photo and size:
+        headers["Content-Length"] = str(end - start + 1)
+    if status == 206:
+        headers["Content-Range"] = f"bytes {start}-{end}/{size}"
+
+    aligned = start - (start % REQ)
+
+    async def gen():
+        skip = start - aligned
+        remaining = (end - start + 1) if not is_photo else None
+        async for chunk in c.iter_download(m.media, offset=aligned, request_size=REQ):
+            if skip:
+                if len(chunk) <= skip:
+                    skip -= len(chunk)
+                    continue
+                chunk = chunk[skip:]
+                skip = 0
+            if remaining is not None:
+                if len(chunk) > remaining:
+                    chunk = chunk[:remaining]
+                remaining -= len(chunk)
+            yield chunk
+            if remaining is not None and remaining <= 0:
+                break
+
+    return StreamingResponse(gen(), status_code=status, media_type=mime, headers=headers)
+
+
+@app.get("/api/health")
+async def health():
+    return {"ok": True}
+
+
+# ---------------------------------------------------------------- frontend
+HERE = Path(__file__).resolve().parent
+
+
+def _static(name: str, media: str):
+    async def handler():
+        return FileResponse(HERE / name, media_type=media, headers={"Cache-Control": "no-cache"})
+
+    return handler
+
+
+# শুধু এই ৩টি ফাইল পাবলিক, main.py ইত্যাদি সার্ভ হয় না
+app.add_api_route("/", _static("index.html", "text/html; charset=utf-8"), include_in_schema=False)
+app.add_api_route("/style.css", _static("style.css", "text/css; charset=utf-8"), include_in_schema=False)
+app.add_api_route("/app.js", _static("app.js", "application/javascript; charset=utf-8"), include_in_schema=False)

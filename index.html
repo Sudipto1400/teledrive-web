@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="bn">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TeleDrive Web</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>📂</text></svg>">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+
+<!-- ============ লগইন ============ -->
+<section id="login" hidden>
+  <div class="box">
+    <h1>📂 TeleDrive Web</h1>
+    <p class="hint">Telegram এ রাখা সব ফাইল এক জায়গায় দেখো। <b>my.telegram.org</b> থেকে পাওয়া API ID ও API Hash দিয়ে লগইন করো।</p>
+
+    <form id="f1">
+      <label>API ID<input id="api_id" type="number" inputmode="numeric" required autocomplete="off"></label>
+      <label>API Hash<input id="api_hash" type="password" required autocomplete="off"></label>
+      <label>ফোন নম্বর (দেশের কোডসহ)<input id="phone" type="tel" placeholder="+8801XXXXXXXXX" required></label>
+      <button class="btn" type="submit">কোড পাঠাও</button>
+    </form>
+
+    <form id="f2" hidden>
+      <p class="hint">Telegram অ্যাপে (বা SMS এ) যাওয়া কোডটি দাও।</p>
+      <label>লগইন কোড<input id="code" inputmode="numeric" required autocomplete="one-time-code"></label>
+      <button class="btn" type="submit">লগইন</button>
+      <button class="link" type="button" id="back">← আবার শুরু করো</button>
+    </form>
+
+    <form id="f3" hidden>
+      <p class="hint">তোমার অ্যাকাউন্টে Two-step verification চালু আছে।</p>
+      <label>2FA পাসওয়ার্ড<input id="pw" type="password" required autocomplete="off"></label>
+      <button class="btn" type="submit">নিশ্চিত করো</button>
+    </form>
+
+    <p id="err" class="err"></p>
+    <p class="fine">তোমার API Hash কোথাও সংরক্ষণ হয় না, শুধু এনক্রিপ্টেড কুকিতে থাকে।</p>
+  </div>
+</section>
+
+<!-- ============ মূল অ্যাপ ============ -->
+<div id="app" hidden>
+  <header>
+    <button id="menu" class="icon" aria-label="মেনু">☰</button>
+    <b class="logo">📂 TeleDrive</b>
+    <input id="q" type="search" placeholder="ফাইলের নাম খোঁজো…">
+    <span id="who" class="who"></span>
+    <button id="logout" class="icon" title="লগআউট">⏻</button>
+  </header>
+
+  <div class="body">
+    <aside id="side">
+      <input id="chatq" type="search" placeholder="চ্যাট / চ্যানেল খোঁজো…">
+      <div id="chats"></div>
+    </aside>
+
+    <main id="main">
+      <div class="top">
+        <h2 id="title">Saved Messages</h2>
+        <div class="tools">
+          <div id="types">
+            <button class="chip on" data-t="all">সব</button>
+            <button class="chip" data-t="image">ছবি</button>
+            <button class="chip" data-t="video">ভিডিও</button>
+            <button class="chip" data-t="audio">অডিও</button>
+            <button class="chip" data-t="doc">ডকুমেন্ট</button>
+          </div>
+          <select id="sort">
+            <option value="date-desc">নতুন আগে</option>
+            <option value="date-asc">পুরনো আগে</option>
+            <option value="name-asc">নাম A→Z</option>
+            <option value="name-desc">নাম Z→A</option>
+            <option value="size-desc">বড় ফাইল আগে</option>
+            <option value="size-asc">ছোট ফাইল আগে</option>
+          </select>
+          <button class="chip" id="vt">☰ লিস্ট</button>
+        </div>
+      </div>
+      <div id="grid" class="grid"></div>
+      <div id="status"></div>
+    </main>
+  </div>
+</div>
+
+<!-- ============ প্রিভিউ ============ -->
+<div id="modal" hidden>
+  <div id="bar">
+    <span id="mt"></span>
+    <button id="prev">‹</button>
+    <button id="next">›</button>
+    <a id="dl" href="#">⬇ ডাউনলোড</a>
+    <button id="cx">✕</button>
+  </div>
+  <div id="view"></div>
+</div>
+
+<script src="/app.js"></script>
+</body>
+</html>
