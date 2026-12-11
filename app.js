@@ -1,5 +1,5 @@
 "use strict";
-const VERSION = "v6";
+const VERSION = "v7";
 window.addEventListener("DOMContentLoaded", () => { const v = document.getElementById("ver"); if (v) v.textContent = "সংস্করণ " + VERSION; });
 const $ = (s, e = document) => e.querySelector(s);
 const $$ = (s, e = document) => [...e.querySelectorAll(s)];
@@ -166,7 +166,9 @@ function visible() {
   const folders = new Map();   // নাম -> ভেতরের মোট ফাইল
   let files = [];
   for (const f of S.items) {
-    if (S.q && !f.name.toLowerCase().includes(S.q)) continue;
+    if (trash.has(fkey(f)) !== (S.type === "trash")) continue;
+    if (S.q && !(f.name + " " + (tags[fkey(f)] || "")).toLowerCase().includes(S.q)) continue;
+    if (S.type === "trash" || (S.type.startsWith("tag:") && (tags[fkey(f)] || "").split(",").includes(S.type.slice(4)))) { files.push(f); continue; }
     if (S.type === "files" && !S.q) {
       if (f.path === S.path) files.push(f);
       else if (f.path.startsWith(prefix)) {
@@ -289,6 +291,8 @@ function load(k, d) { try { return JSON.parse(localStorage.getItem(k)) ?? d; } c
 function save(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (_) {} }
 var favs = new Set(load("td_fav", []));
 var sel = new Set();
+var trash = new Set(load("td_trash", []));
+var tags = load("td_tags", {});
 const fkey = f => S.chat + ":" + f.id;
 function isFav(f) { return favs.has(fkey(f)); }
 const fileUrl = f => `/api/file/${encodeURIComponent(f.chat)}/${f.id}`;
@@ -379,6 +383,9 @@ function options(i) {
     ["📁 সরাও", () => move([f])], ["⭐ প্রিয় যোগ/বাদ", () => toggleFav([f])], ["☑️ বাছাই করো", () => toggleSel(f)],
     ["ℹ️ বিস্তারিত", () => alert(`নাম: ${f.name}\nফোল্ডার: ${f.path || "হোম"}\nসাইজ: ${fmtSize(f.size)}\nধরন: ${f.mime}\nতারিখ: ${fmtDate(f.ts)}`)],
     ["📝 ক্যাপশন লেখো", () => { const t = prompt("নতুন ক্যাপশন (আগেরটা বদলে যাবে)"); if (t !== null) act("caption", [f], t); }],
+    ["🏷️ ট্যাগ / কালেকশন", () => { const t = prompt("ট্যাগ (কমা দিয়ে আলাদা)", tags[fkey(f)] || ""); if (t !== null) { tags[fkey(f)] = t.split(",").map(x => x.trim()).filter(Boolean).join(","); save("td_tags", tags); render(); } }],
+    ["🔄 নতুন ফাইল দিয়ে বদলাও", () => replaceFile(f)],
+    [trash.has(fkey(f)) ? "♻️ ফিরিয়ে আনো" : "🙈 Trash এ রাখো (Telegram এ থাকবে)", () => { trash.has(fkey(f)) ? trash.delete(fkey(f)) : trash.add(fkey(f)); save("td_trash", [...trash]); render(); }],
     ["🗑️ ডিলেট", () => remove([f])]]);
 }
 function intercept(e) {
@@ -477,4 +484,66 @@ openAt = i => {
   const tools = img ? [["➕", () => { z = Math.min(4, z + .5); draw(); }], ["➖", () => { z = Math.max(.5, z - .5); draw(); }], ["⟳", () => { r += 90; draw(); }]]
     : vid ? [0.5, 1, 1.5, 2].map(s => [s + "x", () => (vid.playbackRate = s)]) : [];
   $("#ptools").replaceChildren(...tools.map(([t, fn]) => Object.assign(document.createElement("button"), { textContent: t, onclick: fn })));
+};
+
+/* ---------------------------------------------------------- v7 */
+function replaceFile(f) {
+  const chat = S.chat, input = Object.assign(document.createElement("input"), { type: "file" });
+  input.onchange = async () => {
+    const file = input.files[0];
+    if (!file || !confirm(`"${file.name}" আপলোড হবে। পুরনো ফাইল থাকবে।`)) return;
+    try {
+      const d = await send(file, chat, f.path, "⬆️ " + file.name);
+      if (S.chat !== chat) return;
+      S.items.unshift(d); render();
+      menu("নতুনটা আপলোড হয়েছে। পুরনোটা?", [["রেখে দাও", () => {}], ["পুরনোটা মুছো…", () => remove([f])]]);
+    } catch (e) { alert(e.message); }
+  };
+  input.click();
+}
+function dashboard() {
+  const sum = a => fmtSize(a.reduce((n, f) => n + f.size, 0));
+  const row = (n, a) => `<div class="row">${n}: <b>${a.length}</b>টি · ${sum(a)}</div>`;
+  const kinds = { image: "ছবি", video: "ভিডিও", audio: "অডিও", pdf: "PDF", file: "অন্যান্য" };
+  const big = [...S.items].sort((a, b) => b.size - a.size).slice(0, 5);
+  sheet(`<h3>📊 ${esc(S.chatName)}${S.busy ? " (লোড চলছে, হিসাব অসম্পূর্ণ)" : ""}</h3>` + row("মোট", S.items) +
+    Object.entries(kinds).map(([k, n]) => row(n, S.items.filter(f => f.kind === k))).join("") +
+    `<div class="row">ফোল্ডার: <b>${new Set(S.items.map(f => f.path).filter(Boolean)).size}</b></div><h3>সবচেয়ে বড়</h3>` +
+    big.map(f => `<div class="row">${esc(f.name)} · ${fmtSize(f.size)}</div>`).join(""));
+}
+async function globalSearch() {
+  const q = prompt("সব চ্যাটে কী খুঁজবে?");
+  if (!q) return;
+  sheet("<h3>খোঁজা হচ্ছে…</h3>");
+  try {
+    const d = await api(`/api/files?chat=all&limit=100&q=${encodeURIComponent(q)}`);
+    sheet(`<h3>${d.items.length}টি ফল (চাপলে ডাউনলোড)</h3>` + d.items.map(f =>
+      `<a class="row" href="${fileUrl(f)}?dl=1">${esc(f.name)} <small>· ${esc(f.chat_name)}</small></a>`).join(""));
+  } catch (e) { sheet(`<h3>${esc(e.message)}</h3>`); }
+}
+$("#more").onclick = () => {
+  const names = [...new Set(Object.values(tags).flatMap(t => t.split(",")).filter(Boolean))];
+  menu("আরও", [["📊 ড্যাশবোর্ড", dashboard], ["🔎 সব চ্যাটে খোঁজো", globalSearch], ["🗑️ Trash", () => setType("trash")],
+    ...names.map(n => ["🏷️ " + n, () => setType("tag:" + n)])]);
+};
+const baseSelbar = selbar;
+selbar = () => {
+  baseSelbar();
+  const b = Object.assign(document.createElement("button"), { textContent: "🗜️", title: "ZIP" });
+  b.onclick = () => download2(`/api/zip?chat=${encodeURIComponent(S.chat)}&ids=${[...sel].slice(0, 100).join(",")}`);
+  $("#selbar").append(b);
+};
+function download2(url) { setStatus("ZIP তৈরি হচ্ছে…"); location.href = url; }
+
+const openV6 = openAt;
+openAt = i => {
+  openV6(i);
+  const f = S.list[i], audio = $("#view audio");
+  if (audio) audio.onended = () => { const n = S.list.findIndex((x, k) => k > i && x.kind === "audio"); if (n > 0) openAt(n); };
+  if (f && f.size < 1048576 && /\.(txt|md|csv|json|log|js|py|html|css)$/i.test(f.name))
+    fetch(fileUrl(f)).then(r => r.text()).then(t => {
+      if (S.cur !== i || $("#modal").hidden) return;
+      const pre = Object.assign(document.createElement("pre"), { textContent: t });
+      $("#view").replaceChildren(pre);
+    });
 };

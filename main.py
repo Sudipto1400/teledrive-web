@@ -16,6 +16,7 @@ import re
 import secrets
 import tempfile
 import uuid
+import zipfile
 import time
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
@@ -26,6 +27,7 @@ from cryptography.fernet import Fernet, InvalidToken
 from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from pydantic import BaseModel
+from starlette.background import BackgroundTask
 from telethon import TelegramClient, errors
 from telethon.sessions import StringSession
 from telethon.tl.types import (
@@ -113,6 +115,22 @@ async def lifespan(_):
 
 
 app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None)
+
+
+HITS = {}  # IP -> লগইন চেষ্টার সময়
+
+
+@app.middleware("http")
+async def limit_login(request: Request, call_next):
+    if request.url.path.startswith("/api/login/"):
+        fwd = request.headers.get("x-forwarded-for", "")
+        ip = fwd.split(",")[-1].strip() or (request.client.host if request.client else "")
+        now = time.time()
+        hits = [t for t in HITS.get(ip, []) if now - t < 600]
+        if len(hits) >= 12:
+            return JSONResponse({"detail": "অনেকবার চেষ্টা হয়েছে, ১০ মিনিট পরে আসো"}, status_code=429)
+        HITS[ip] = hits + [now]
+    return await call_next(request)
 
 
 # ---------------------------------------------------------------- auth helpers
@@ -494,6 +512,27 @@ async def upload(request: Request, chat: str, name: str, path: str = ""):
     d = describe(msg)
     d["chat"] = chat
     return d
+
+
+@app.get("/api/zip")
+async def zip_files(request: Request, chat: str, ids: str):
+    c = await get_client(request)
+    ent = await resolve(c, chat)
+    try:
+        wanted = [int(x) for x in ids.split(",")][:100]
+    except ValueError:
+        raise HTTPException(400, "id ভুল")
+    msgs = [m for m in await c.get_messages(ent, ids=wanted) if m and m.file]
+    if not msgs or sum(m.file.size or 0 for m in msgs) > MAX_UPLOAD:
+        raise HTTPException(413, "ZIP এর জন্য ফাইল নেই বা মোট সাইজ বেশি")
+    tmp = tempfile.TemporaryDirectory()
+    target = os.path.join(tmp.name, "teledrive.zip")
+    with zipfile.ZipFile(target, "w") as z:
+        for m in msgs:
+            part = await c.download_media(m, file=os.path.join(tmp.name, f"part{m.id}"))
+            z.write(part, f"{m.id}_{os.path.basename(describe(m)['name'])}")
+            os.remove(part)
+    return FileResponse(target, filename="teledrive.zip", background=BackgroundTask(tmp.cleanup))
 
 
 SAFE_INLINE = ("image/", "video/", "audio/", "application/pdf")

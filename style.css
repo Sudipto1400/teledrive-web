@@ -119,3 +119,6 @@ aside,#panel,.item{backdrop-filter:blur(12px)}
 #ptools button{background:#ffffff26;color:#fff;border:0;border-radius:10px;padding:8px 14px}
 header{gap:6px;padding:8px}
 @media (max-width:800px){#drag{display:none}aside{width:84%!important}.collapsed aside{display:block}}
+
+#view pre{color:#fff;white-space:pre-wrap;overflow:auto;align-self:stretch;width:100%}
+a.row{color:var(--tx);text-decoration:none}
