@@ -81,3 +81,6 @@ select{padding:6px 10px}
   main{padding:12px}
   .grid{grid-template-columns:repeat(auto-fill,minmax(120px,1fr));gap:10px}
 }
+
+#crumbs{margin:0 0 10px;display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+#crumbs[hidden]{display:none}

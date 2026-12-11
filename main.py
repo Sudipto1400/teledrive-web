@@ -318,13 +318,27 @@ def kind_of(mime: str, name: str) -> str:
     return "file"
 
 
+def td_meta(m) -> dict:
+    """ক্যাপশনের td1:{...} মেটাডেটা পড়ে"""
+    text = (m.message or "").strip()
+    if not text.startswith("td1:"):
+        return {}
+    try:
+        d = json.loads(text[4:])
+        return d if isinstance(d, dict) else {}
+    except ValueError:
+        return {}
+
+
 def describe(m):
     f = m.file
-    name = f.name or f"{m.id}{f.ext or ''}"
-    mime = f.mime_type or ("image/jpeg" if m.photo else "")
+    td = td_meta(m)
+    name = str(td.get("n") or f.name or f"{m.id}{f.ext or ''}")
+    mime = str(td.get("m") or f.mime_type or ("image/jpeg" if m.photo else ""))
     return {
         "id": m.id,
         "name": name,
+        "path": str(td.get("p") or "").strip("/"),
         "size": f.size or 0,
         "mime": mime,
         "kind": kind_of(mime, name),
@@ -339,6 +353,7 @@ async def files(
     ftype: str = Query("all", alias="type"),
     q: str = "",
     next: int = 0,
+    limit: int = Query(PAGE, ge=1, le=500),
 ):
     c = await get_client(request)
     flt = FILTERS.get(ftype)
@@ -367,7 +382,7 @@ async def files(
         else:
             d["chat"] = chat
         items.append(d)
-        if len(items) >= PAGE:
+        if len(items) >= limit:
             done = False
             break
     return {"items": items, "next": last, "done": done}

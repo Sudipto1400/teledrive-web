@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>TeleDrive Web</title>
 <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>📂</text></svg>">
-<link rel="stylesheet" href="/style.css?v=3">
+<link rel="stylesheet" href="/style.css?v=4">
 </head>
 <body>
 
@@ -62,11 +62,10 @@
         <h2 id="title">Saved Messages</h2>
         <div class="tools">
           <div id="types">
-            <button class="chip on" data-t="all">সব</button>
-            <button class="chip" data-t="image">ছবি</button>
-            <button class="chip" data-t="video">ভিডিও</button>
-            <button class="chip" data-t="audio">অডিও</button>
-            <button class="chip" data-t="doc">ডকুমেন্ট</button>
+            <button class="chip on" data-t="files">📁 ফাইল</button>
+            <button class="chip" data-t="image">🖼️ গ্যালারি</button>
+            <button class="chip" data-t="video">🎬 ভিডিও</button>
+            <button class="chip" data-t="other">📄 অন্যান্য</button>
           </div>
           <select id="sort">
             <option value="date-desc">নতুন আগে</option>
@@ -79,6 +78,7 @@
           <button class="chip" id="vt">☰ লিস্ট</button>
         </div>
       </div>
+      <div id="crumbs"></div>
       <div id="grid" class="grid"></div>
       <div id="status"></div>
     </main>
@@ -97,6 +97,6 @@
   <div id="view"></div>
 </div>
 
-<script src="/app.js?v=3"></script>
+<script src="/app.js?v=4"></script>
 </body>
 </html>

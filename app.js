@@ -1,5 +1,5 @@
 "use strict";
-const VERSION = "v3";
+const VERSION = "v4";
 window.addEventListener("DOMContentLoaded", () => { const v = document.getElementById("ver"); if (v) v.textContent = "সংস্করণ " + VERSION; });
 const $ = (s, e = document) => e.querySelector(s);
 const $$ = (s, e = document) => [...e.querySelectorAll(s)];
@@ -9,7 +9,7 @@ const fmtSize = n => { const u = ["B", "KB", "MB", "GB"]; let i = 0; while (n >=
 const fmtDate = ts => new Date(ts * 1000).toLocaleDateString("en-GB");
 
 const S = {
-  chat: "me", chatName: "Saved Messages", type: "all", q: "",
+  chat: "me", chatName: "Saved Messages", type: "files", path: "", shown: 200, q: "",
   next: 0, done: false, busy: false, gen: 0,
   items: [], seen: new Set(), chats: [], list: [], cur: -1,
   sort: "date-desc", view: "grid",
@@ -95,8 +95,7 @@ async function loadChats() {
 function renderChats() {
   const f = $("#chatq").value.trim().toLowerCase();
   const groups = [["channel", "📢 চ্যানেল"], ["group", "👥 গ্রুপ"], ["user", "👤 চ্যাট"]];
-  let h = `<button class="chat" data-id="me" data-name="Saved Messages">⭐ Saved Messages</button>` +
-          `<button class="chat" data-id="all" data-name="সব চ্যাট (গ্লোবাল)">🗂️ সব চ্যাট (গ্লোবাল)</button>`;
+  let h = `<button class="chat" data-id="me" data-name="Saved Messages">⭐ Saved Messages</button>`;
   for (const [t, label] of groups) {
     const list = S.chats.filter(c => c.type === t && c.name.toLowerCase().includes(f));
     if (list.length) {
@@ -115,20 +114,20 @@ $("#chats").addEventListener("click", e => {
   if (!b) return;
   S.chat = b.dataset.id;
   S.chatName = b.dataset.name;
-  if (S.chat === "all" && S.type === "all") setType("doc", false);
+  S.path = "";
   $("#title").textContent = S.chatName;
   $("#side").classList.remove("open");
   markChat();
-  loadFiles(true);
+  loadFiles();
 });
 $("#chatq").addEventListener("input", renderChats);
 $("#menu").onclick = () => $("#side").classList.toggle("open");
 
 /* ---------------------------------------------------------- files */
-function setType(t, reload = true) {
-  S.type = t;
+function setType(t) {
+  S.type = t; S.shown = 200;
   $$("#types .chip").forEach(x => x.classList.toggle("on", x.dataset.t === t));
-  if (reload) loadFiles(true);
+  render();
 }
 $("#types").addEventListener("click", e => {
   const b = e.target.closest(".chip");
@@ -137,7 +136,7 @@ $("#types").addEventListener("click", e => {
 let qt;
 $("#q").addEventListener("input", e => {
   clearTimeout(qt);
-  qt = setTimeout(() => { S.q = e.target.value.trim(); loadFiles(true); }, 450);
+  qt = setTimeout(() => { S.q = e.target.value.trim().toLowerCase(); S.shown = 200; render(); }, 450);
 });
 $("#sort").onchange = e => { S.sort = e.target.value; render(); };
 $("#vt").onclick = () => {
@@ -146,10 +145,10 @@ $("#vt").onclick = () => {
   $("#vt").textContent = S.view === "list" ? "▦ গ্রিড" : "☰ লিস্ট";
 };
 
-function sorted() {
+function sorted(items) {
   const [k, d] = S.sort.split("-");
   const m = d === "asc" ? 1 : -1;
-  return [...S.items].sort((x, y) =>
+  return [...items].sort((x, y) =>
     k === "name" ? m * x.name.localeCompare(y.name, "bn") :
     k === "size" ? m * (x.size - y.size) : m * (x.ts - y.ts));
 }
@@ -162,53 +161,82 @@ function card(f, i) {
          `<div class="nm" title="${esc(f.name)}">${esc(f.name)}</div>` +
          `<div class="sub">${fmtSize(f.size)} · ${fmtDate(f.ts)}${where}</div></div></div>`;
 }
-function render() {
-  S.list = sorted();
-  $("#grid").innerHTML = S.list.map(card).join("");
+function visible() {
+  const prefix = S.path ? S.path + "/" : "";
+  const folders = new Map();   // নাম -> ভেতরের মোট ফাইল
+  let files = [];
+  for (const f of S.items) {
+    if (S.q && !f.name.toLowerCase().includes(S.q)) continue;
+    if (S.type === "files" && !S.q) {
+      if (f.path === S.path) files.push(f);
+      else if (f.path.startsWith(prefix)) {
+        const n = f.path.slice(prefix.length).split("/")[0];
+        folders.set(n, (folders.get(n) || 0) + 1);
+      }
+    } else if (S.type === "files" ||
+               (S.type === "other" ? f.kind !== "image" && f.kind !== "video" : f.kind === S.type)) {
+      files.push(f);
+    }
+  }
+  return { folders: [...folders].sort((a, b) => a[0].localeCompare(b[0])), files };
 }
+function render() {
+  const { folders, files } = visible();
+  S.list = sorted(files);
+  const parts = S.path ? S.path.split("/") : [];
+  $("#crumbs").hidden = S.type !== "files" || !!S.q;
+  $("#crumbs").innerHTML = ["🏠 হোম", ...parts].map((n, i) =>
+    `<button class="chip" data-p="${esc(parts.slice(0, i).join("/"))}">${esc(n)}</button>`).join(" › ");
+  $("#grid").innerHTML =
+    folders.map(([n, c]) => `<div class="item" data-dir="${esc(n)}"><div class="th">📁</div><div class="meta">` +
+      `<div class="nm">${esc(n)}</div><div class="sub">${c}টি ফাইল</div></div></div>`).join("") +
+    S.list.slice(0, S.shown).map(card).join("");
+  if (!S.busy) setStatus(folders.length || files.length ? `${S.items.length}টি ফাইল লোড হয়েছে` : "কোনো ফাইল পাওয়া যায়নি");
+}
+function go(path) { S.path = path; S.shown = 200; render(); $("#main").scrollTop = 0; }
+$("#crumbs").addEventListener("click", e => {
+  const b = e.target.closest("[data-p]");
+  if (b) go(b.dataset.p);
+});
 $("#grid").addEventListener("click", e => {
   const c = e.target.closest(".item");
-  if (c) openAt(Number(c.dataset.i));
+  if (!c) return;
+  if (c.dataset.dir !== undefined) go(S.path ? S.path + "/" + c.dataset.dir : c.dataset.dir);
+  else openAt(Number(c.dataset.i));
 });
 
 function setStatus(t) { $("#status").textContent = t; }
 
-async function loadFiles(reset) {
-  if (reset) {
-    S.gen++; S.items = []; S.seen = new Set(); S.next = 0; S.done = false; S.busy = false;
-    render();
-  }
-  if (S.busy || S.done) return;
-  S.busy = true;
-  const gen = S.gen;
+async function loadFiles() {
+  const gen = ++S.gen;
+  S.items = []; S.path = ""; S.shown = 200; S.busy = true;
+  render();
   setStatus("লোড হচ্ছে…");
+  let next = 0, done = false;
   try {
-    const d = await api(`/api/files?chat=${encodeURIComponent(S.chat)}&type=${S.type}&q=${encodeURIComponent(S.q)}&next=${S.next}`);
-    if (gen !== S.gen) return;
-    for (const f of d.items) {
-      const k = f.chat + ":" + f.id;
-      if (!S.seen.has(k)) { S.seen.add(k); S.items.push(f); }
+    while (!done) {
+      const d = await api(`/api/files?chat=${encodeURIComponent(S.chat)}&limit=500&next=${next}`);
+      if (gen !== S.gen) return;
+      S.items.push(...d.items);
+      next = d.next; done = d.done;
+      render();
+      if (!done) setStatus(`লোড হচ্ছে… ${S.items.length}টি ফাইল`);
     }
-    S.next = d.next; S.done = d.done;
+    S.busy = false;
     render();
-    setStatus(S.items.length ? `${S.items.length}টি ফাইল${S.done ? "" : " (আরও লোড হবে…)"}` : "কোনো ফাইল পাওয়া যায়নি");
   } catch (e) {
     if (gen !== S.gen) return;
+    S.busy = false;
     if (e.status === 401) return showLogin();
     setStatus("ত্রুটি: " + e.message);
-    S.done = true;
-  } finally {
-    if (gen === S.gen) S.busy = false;
   }
-  maybeMore();
 }
 function maybeMore() {
-  if (S.done || S.busy) return;
-  const r = $("#status").getBoundingClientRect();
-  if (r.top < innerHeight + 300) loadFiles(false);
+  if (S.shown >= S.list.length) return;
+  const m = $("#main");
+  if (m.scrollTop + m.clientHeight > m.scrollHeight - 400) { S.shown += 200; render(); }
 }
 $("#main").addEventListener("scroll", maybeMore);
-addEventListener("resize", maybeMore);
 
 /* ---------------------------------------------------------- preview */
 function openAt(i) {
@@ -249,7 +277,7 @@ async function boot() {
     const td = S.chats.find(c => c.name.trim().toLowerCase() === "teledrive");
     if (td) { S.chat = String(td.id); S.chatName = td.name; markChat(); }
     $("#title").textContent = S.chatName;
-    loadFiles(true);
+    loadFiles();
   } catch (e) {
     showLogin();
   }
