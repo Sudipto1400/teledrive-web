@@ -1,5 +1,5 @@
 "use strict";
-const VERSION = "v8";
+const VERSION = "v9";
 window.addEventListener("DOMContentLoaded", () => { const v = document.getElementById("ver"); if (v) v.textContent = "সংস্করণ " + VERSION; });
 const $ = (s, e = document) => e.querySelector(s);
 const $$ = (s, e = document) => [...e.querySelectorAll(s)];
@@ -180,6 +180,9 @@ function visible() {
       files.push(f);
     }
   }
+  if (S.type === "files" && !S.q)
+    for (const p of load("td_dirs:" + S.chat, []))
+      if (p.startsWith(prefix)) { const n = p.slice(prefix.length).split("/")[0]; if (!folders.has(n)) folders.set(n, 0); }
   return { folders: [...folders].sort((a, b) => a[0].localeCompare(b[0])), files };
 }
 function render() {
@@ -440,7 +443,8 @@ async function uploadAll(files, chat, path) {
   const failed = [];
   for (const [i, file] of files.entries()) {
     try {
-      const d = await send(file, chat, path, `⬆️ ${i + 1}/${files.length} ${file.name}`);
+      const dir = (file.webkitRelativePath || "").split("/").slice(0, -1).join("/");
+      const d = await send(file, chat, [path, dir].filter(Boolean).join("/"), `⬆️ ${i + 1}/${files.length} ${file.name}`);
       if (S.chat === chat) { S.items.unshift(d); render(); }
     } catch (e) { failed.push({ file, msg: e.message }); }
   }
@@ -576,3 +580,41 @@ $("#grid").addEventListener("pointermove", e => {
   c.style.setProperty("--ry", ((e.clientX - r.left) / r.width - .5) * 10 + "deg");
   c.style.setProperty("--rx", (.5 - (e.clientY - r.top) / r.height) * 10 + "deg");
 });
+
+/* ---------------------------------------------------------- v9: ফোল্ডার ও ভাষা */
+function newFolder() {
+  const n = (prompt("নতুন ফোল্ডারের নাম") || "").trim().replace(/^\/+|\/+$/g, "");
+  if (!n) return;
+  const key = "td_dirs:" + S.chat, p = [S.path, n].filter(Boolean).join("/");
+  save(key, [...new Set([...load(key, []), p])]);
+  setType("files"); go(p);
+}
+function pickFolder() {
+  const i = Object.assign(document.createElement("input"), { type: "file", multiple: true, webkitdirectory: true });
+  i.onchange = () => confirmUpload([...i.files]);
+  i.click();
+}
+$("#up").onclick = () => menu("যোগ করো", [["📄 ফাইল আপলোড", () => $("#pick").click()],
+  ["🗂️ ফোল্ডার আপলোড", pickFolder], ["➕ নতুন ফোল্ডার", newFolder]]);
+
+const lang = load("td_lang", "bn");
+$("#lang").onclick = $("#lang2").onclick = () => { save("td_lang", lang === "bn" ? "en" : "bn"); location.reload(); };
+if (lang === "en") {
+  const EN = `সংস্করণ=Version|Telegram এ রাখা সব ফাইল এক জায়গায় দেখো।=See all your Telegram files in one place.|থেকে পাওয়া API ID ও API Hash দিয়ে লগইন করো।=: log in with the API ID and API Hash from there.|ফোন নম্বর (দেশের কোডসহ)=Phone number (with country code)|কোড পাঠানো হচ্ছে… Telegram এ কোড এলে এখানে বসাও।=Sending code… enter it here when it arrives.|Telegram অ্যাপে (বা SMS এ) যাওয়া কোডটি দাও।=Enter the code sent to Telegram (or SMS).|কোড এসে থাকলে বসাও। না এলে নিচের ‘আবার শুরু করো’ চাপো।=Enter the code if it arrived, otherwise start again.|কোড পাঠাও=Send code|লগইন কোড=Login code|আবার শুরু করো=Start again|তোমার অ্যাকাউন্টে Two-step verification চালু আছে।=Two-step verification is on.|2FA পাসওয়ার্ড দাও=Enter your 2FA password|পাসওয়ার্ড=password|নিশ্চিত করো=Confirm|তোমার API Hash কোথাও সংরক্ষণ হয় না, শুধু এনক্রিপ্টেড কুকিতে থাকে।=Your API Hash is kept only in an encrypted cookie.|লগআউট করবে?=Log out?|লগআউট=Log out|লগইন করো=Please log in|লগইন=Log in|ফাইলের নাম খোঁজো…=Search files…|চ্যাট / চ্যানেল খোঁজো…=Search chats…|📢 চ্যানেল=📢 Channels|👥 গ্রুপ=👥 Groups|👤 চ্যাট=👤 Chats|গ্যালারি=Gallery|ভিডিও=Videos|অন্যান্য=Others|প্রিয় যোগ/বাদ=Toggle favorite|প্রিয়=Favorites|নতুন আগে=Newest|পুরনো আগে=Oldest|নাম A→Z=Name A→Z|নাম Z→A=Name Z→A|বড় ফাইল আগে=Largest|ছোট ফাইল আগে=Smallest|আরও=More|লিস্ট=List|গ্রিড=Grid|হোম=Home|টি ফাইল লোড হয়েছে= files loaded|কোনো ফাইল পাওয়া যায়নি=No files found|লোড হচ্ছে…=Loading…|কাজ চলছে…=Working…|হয়ে গেছে=Done|ত্রুটি=Error|খোলো=Open|ডাউনলোড চাপো।=press Download.|ডাউনলোড=Download|শেয়ার করো=Share|শেয়ার=Share|ফরওয়ার্ড=Forward|নাম বদলাও=Rename|নতুন নাম=New name|সরাও=Move|বাছাই করো=Select|বিস্তারিত=Details|ক্যাপশন লেখো=Edit caption|নতুন ক্যাপশন (আগেরটা বদলে যাবে)=New caption (replaces the old one)|ট্যাগ / কালেকশন=Tags / collection|ট্যাগ (কমা দিয়ে আলাদা)=Tags (comma separated)|নতুন ফাইল দিয়ে বদলাও=Replace with new file|ফিরিয়ে আনো=Restore|Trash এ রাখো (Telegram এ থাকবে)=Move to Trash (stays in Telegram)|ডিলেট=Delete|কোন ফোল্ডারে?=Which folder?|নতুন ফোল্ডারের নাম=New folder name|নতুন ফোল্ডার=New folder|ফোল্ডারের পথ (যেমন Pictures/College)=Folder path (e.g. Pictures/College)|কোথায় পাঠাবে?=Send where?| এ পাঠাবে?=: send there?|যোগ করো=Add|ফাইল আপলোড=Upload files|ফোল্ডার আপলোড=Upload folder|টি ফাইল Telegram=files Telegram|টি মেসেজ= message(s)|ফেরত আনা যাবে না।=This cannot be undone.|Saved Messages থেকে মুছবে=delete from Saved Messages|Saved Messages থেকে মুছো=Delete from Saved Messages|চ্যানেল/গ্রুপের সবার জন্য মুছবে=delete for everyone in the channel/group|সবার জন্য মুছো=Delete for everyone|কার জন্য মুছবে?=Delete for whom?|শুধু আমার জন্য=Only for me|শুধু তোমার কাছ থেকে মুছবে=delete only for you|সবার জন্য (অনুমতি থাকলে)=For everyone (if permitted)|সবার জন্য মুছবে=delete for everyone|টি ফাইল "=file(s) to "| এ আপলোড করবে?=: upload?|Telegram এ যাচ্ছে…=sending to Telegram…|টি আপলোড হয়েছে= uploaded|টি ব্যর্থ= failed|আবার চেষ্টা=Retry|আপলোড ব্যর্থ=Upload failed|আপলোড নেয়নি=rejected the upload|নেটওয়ার্ক সমস্যা=Network problem|ফাইল প্রস্তুত হচ্ছে…=Preparing file…|সরাসরি শেয়ার করা যাচ্ছে না (সর্বোচ্চ 50 MB)। ডাউনলোড বা ফরওয়ার্ড করো।=Direct sharing unavailable (max 50 MB). Download or forward.|এই ফাইল শেয়ার করা যাচ্ছে না=Cannot share this file|এই ফাইলের প্রিভিউ নেই, উপরের=No preview,|নিজের মতো সাজাও=Customize|থিম=Theme|ডার্ক=Dark|AMOLED কালো=AMOLED black|লাইট=Light|ওশান=Ocean|রং=Color|কার্ডের সাইজ=Card size|কোণার গোলভাব=Corner radius|অ্যাপের নাম=App name|আগের মতো করো=Reset|সাইডবার=Sidebar|কমপ্যাক্ট=Compact|ব্যালান্সড=Balanced|বড়=Large|ড্যাশবোর্ড=Dashboard|সব চ্যাটে খোঁজো=Search all chats|সব চ্যাটে কী খুঁজবে?=Search all chats for?|খোঁজা হচ্ছে…=Searching…|টি ফল (চাপলে ডাউনলোড)= results (tap to download)|লোড চলছে, হিসাব অসম্পূর্ণ=loading, incomplete|সবচেয়ে বড়=Largest files|মোট=Total|ছবি=Images|অডিও=Audio|ফোল্ডার=Folders|রেখে দাও=Keep it|পুরনোটা মুছো…=Delete the old one…|নতুনটা আপলোড হয়েছে। পুরনোটা?=Uploaded. The old one?|আপলোড হবে। পুরনো ফাইল থাকবে।=will upload. The old file stays.|ZIP তৈরি হচ্ছে…=Creating ZIP…|নাম:=Name:|সাইজ:=Size:|ধরন:=Type:|তারিখ:=Date:|টি ফাইল= files|টি= |ফাইল=File`
+    .split("|").map(x => x.split("=")).sort((a, b) => b[0].length - a[0].length);
+  const tr = s => /[\u0980-\u09FF]/.test(s) ? EN.reduce((t, [a, b]) => t.split(a).join(b), String(s)) : s;
+  const walk = root => {
+    const it = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+    for (let n = root.nodeType === 3 ? root : it.nextNode(); n; n = it.nextNode()) {
+      if (n.parentElement?.closest(".nm,.chat,#mt,#title,#who,#lang,#lang2,pre,small,script")) continue;
+      const t = tr(n.data); if (t !== n.data) n.data = t;
+    }
+    if (root.querySelectorAll) root.querySelectorAll("[placeholder],[title]").forEach(el =>
+      ["placeholder", "title"].forEach(a => el.hasAttribute(a) && el.setAttribute(a, tr(el.getAttribute(a)))));
+  };
+  document.documentElement.lang = "en";
+  walk(document.body);
+  new MutationObserver(list => list.forEach(m => m.type === "characterData" ? walk(m.target) : m.addedNodes.forEach(walk)))
+    .observe(document.body, { subtree: true, childList: true, characterData: true });
+  for (const k of ["alert", "confirm", "prompt"]) { const f = window[k].bind(window); window[k] = (m, ...r) => f(tr(m), ...r); }
+}
