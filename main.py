@@ -11,6 +11,7 @@ import hashlib
 import json
 import logging
 import os
+import re
 import secrets
 import time
 from contextlib import asynccontextmanager
@@ -59,6 +60,7 @@ FILTERS = {
 }
 
 PENDING = {}  # pending login id -> {...}
+PHONE_PENDING = {}  # ফোন (শুধু ডিজিট) -> pending login id
 CLIENTS = {}  # sha256(cookie) -> {client, used, warm}
 LOCK = asyncio.Lock()
 
@@ -90,6 +92,9 @@ async def reaper():
                     await p["client"].disconnect()
                 except Exception:
                     pass
+        for ph, pid in list(PHONE_PENDING.items()):
+            if pid not in PENDING:
+                PHONE_PENDING.pop(ph, None)
 
 
 @asynccontextmanager
@@ -154,6 +159,11 @@ class SendCode(BaseModel):
 class Verify(BaseModel):
     code: str = ""
     password: str = ""
+    phone: str = ""
+
+
+def phone_key(phone: str) -> str:
+    return re.sub(r"\D", "", phone or "")
 
 
 @app.post("/api/login/send")
@@ -180,7 +190,16 @@ async def login_send(body: SendCode, request: Request):
         await client.disconnect()
         raise HTTPException(400, err)
 
+    # একই নম্বরে আগের অসমাপ্ত লগইন থাকলে বাতিল করো (পুরনো কোড এমনিই অকেজো)
+    old = PENDING.pop(PHONE_PENDING.get(phone_key(phone), ""), None)
+    if old:
+        try:
+            await old["client"].disconnect()
+        except Exception:
+            pass
+
     pid = secrets.token_urlsafe(24)
+    PHONE_PENDING[phone_key(phone)] = pid
     PENDING[pid] = {
         "client": client,
         "api_id": body.api_id,
@@ -199,6 +218,10 @@ async def login_send(body: SendCode, request: Request):
 async def login_verify(body: Verify, request: Request):
     pid = request.cookies.get(PCOOKIE) or ""
     p = PENDING.get(pid)
+    if not p and body.phone:
+        # কুকি না পৌঁছালে (যেমন ব্রাউজার ব্যাকগ্রাউন্ডে গেলে) ফোন নম্বর দিয়ে খোঁজা হয়
+        pid = PHONE_PENDING.get(phone_key(body.phone), "")
+        p = PENDING.get(pid)
     if not p:
         raise HTTPException(400, "লগইন সেশন শেষ হয়ে গেছে, আবার শুরু করো")
     client = p["client"]
@@ -233,6 +256,7 @@ async def login_verify(body: Verify, request: Request):
     token = FERNET.encrypt(json.dumps(payload).encode()).decode()
     CLIENTS[thash(token)] = {"client": client, "used": time.time(), "warm": False}
     PENDING.pop(pid, None)
+    PHONE_PENDING.pop(phone_key(p["phone"]), None)
 
     resp = JSONResponse({"ok": True})
     resp.set_cookie(COOKIE, token, httponly=True, samesite="strict", secure=is_https(request), max_age=30 * 86400)

@@ -50,25 +50,31 @@ function submitter(formId, fn) {
   });
 }
 submitter("#f1", async () => {
-  await api("/api/login/send", {
-    method: "POST",
-    body: JSON.stringify({
-      api_id: Number($("#api_id").value),
-      api_hash: $("#api_hash").value.trim(),
-      phone: $("#phone").value.trim(),
-    }),
+  const body = JSON.stringify({
+    api_id: Number($("#api_id").value),
+    api_hash: $("#api_hash").value.trim(),
+    phone: $("#phone").value.trim(),
   });
+  // কোডের ঘর সাথে সাথেই দেখাও, যাতে অ্যাপ বদলালেও আটকে না যায়
   step(2);
+  $("#codehint").textContent = "কোড পাঠানো হচ্ছে… Telegram এ কোড এলে এখানে বসাও।";
   $("#code").focus();
+  try {
+    await api("/api/login/send", { method: "POST", body });
+    $("#codehint").textContent = "Telegram অ্যাপে (বা SMS এ) যাওয়া কোডটি দাও।";
+  } catch (x) {
+    if (x.status) { step(1); throw x; }   // সার্ভারের সত্যিকারের error
+    $("#codehint").textContent = "কোড এসে থাকলে বসাও। না এলে নিচের ‘আবার শুরু করো’ চাপো।";
+  }
 });
 submitter("#f2", async () => {
-  const d = await api("/api/login/verify", { method: "POST", body: JSON.stringify({ code: $("#code").value }) });
+  const d = await api("/api/login/verify", { method: "POST", body: JSON.stringify({ code: $("#code").value.trim(), phone: $("#phone").value.trim() }) });
   if (d.need_password) { step(3); $("#pw").focus(); return; }
   $("#api_hash").value = ""; $("#code").value = "";
   boot();
 });
 submitter("#f3", async () => {
-  await api("/api/login/verify", { method: "POST", body: JSON.stringify({ password: $("#pw").value }) });
+  await api("/api/login/verify", { method: "POST", body: JSON.stringify({ password: $("#pw").value, phone: $("#phone").value.trim() }) });
   $("#api_hash").value = ""; $("#pw").value = "";
   boot();
 });
