@@ -472,7 +472,7 @@ HERE = Path(__file__).resolve().parent
 
 def _static(name: str, media: str):
     async def handler():
-        return FileResponse(HERE / name, media_type=media, headers={"Cache-Control": "no-cache"})
+        return FileResponse(HERE / name, media_type=media, headers={"Cache-Control": "no-store"})
 
     return handler
 

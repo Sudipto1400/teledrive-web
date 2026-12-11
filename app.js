@@ -1,4 +1,6 @@
 "use strict";
+const VERSION = "v3";
+window.addEventListener("DOMContentLoaded", () => { const v = document.getElementById("ver"); if (v) v.textContent = "সংস্করণ " + VERSION; });
 const $ = (s, e = document) => e.querySelector(s);
 const $$ = (s, e = document) => [...e.querySelectorAll(s)];
 const ICON = { image: "🖼️", video: "🎬", audio: "🎵", pdf: "📕", file: "📄" };
